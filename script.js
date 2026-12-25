@@ -704,6 +704,8 @@ function showToast(message, type = 'info') {
    5b. ADMIN AUTHENTICATION & ACCESS CONTROL (Firebase Authentication)
    ============================================================================ */
 
+const AUTH_EMAIL_DOMAIN = '@website.com';
+
 let firebaseAuth = null;
 let currentFirebaseUser = null;
 let pendingAdminAction = null;
@@ -724,9 +726,9 @@ function getAuthErrorMessage(err) {
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
-      return 'Incorrect email or password. Please try again.';
+      return 'Incorrect username or password. Please try again.';
     case 'auth/invalid-email':
-      return 'Please enter a valid email address.';
+      return 'Please enter a valid username.';
     case 'auth/user-disabled':
       return 'This account has been disabled.';
     case 'auth/too-many-requests':
@@ -734,7 +736,7 @@ function getAuthErrorMessage(err) {
     case 'auth/network-request-failed':
       return 'Network error. Check your connection and try again.';
     case 'auth/operation-not-allowed':
-      return 'Email/Password sign-in is not enabled in Firebase Authentication yet.';
+      return 'Sign-in is not enabled in Firebase Authentication yet.';
     default:
       return 'Sign-in failed. Please try again.';
   }
@@ -767,9 +769,11 @@ function updateAuthUI() {
     if (authStatusBadge) {
       authStatusBadge.className = 'badge badge-emerald';
       authStatusBadge.textContent = '🔓 ADMIN MODE';
-      authStatusBadge.title = currentFirebaseUser && currentFirebaseUser.email
-        ? `Signed in as ${currentFirebaseUser.email}`
-        : 'Admin Mode';
+      const email = currentFirebaseUser && currentFirebaseUser.email ? currentFirebaseUser.email : '';
+      const displayName = email.toLowerCase().endsWith(AUTH_EMAIL_DOMAIN)
+        ? email.slice(0, -AUTH_EMAIL_DOMAIN.length)
+        : email;
+      authStatusBadge.title = displayName ? `Signed in as ${displayName}` : 'Admin Mode';
     }
   } else {
     if (authBtn) {
@@ -797,17 +801,17 @@ function updateAuthUI() {
 function openLoginModal() {
   const modal = document.getElementById('loginModal');
   const errorAlert = document.getElementById('loginErrorAlert');
-  const emailInp = document.getElementById('loginEmail');
+  const userInp = document.getElementById('loginUsername');
   const passInp = document.getElementById('loginPassword');
 
   if (errorAlert) errorAlert.style.display = 'none';
-  if (emailInp) emailInp.value = '';
+  if (userInp) userInp.value = '';
   if (passInp) passInp.value = '';
 
   if (modal) {
     modal.classList.add('open');
     setTimeout(() => {
-      if (emailInp) emailInp.focus();
+      if (userInp) userInp.focus();
     }, 150);
   }
 }
@@ -943,7 +947,8 @@ function attachEventListeners() {
   if (loginForm) {
     loginForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const email = (document.getElementById('loginEmail').value || '').trim();
+      const rawUser = (document.getElementById('loginUsername').value || '').trim();
+      const email = rawUser.includes('@') ? rawUser : `${rawUser}${AUTH_EMAIL_DOMAIN}`;
       const password = (document.getElementById('loginPassword').value || '');
 
       if (!firebaseAuth) {

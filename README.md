@@ -51,7 +51,7 @@ Log either shared hardware expenditures or direct peer debt reimbursements:
 ### 5. Admin Authentication & View-Only Protection
 Protects the shared ledger on both the UI and Firebase server side:
 - **Default View-Only Mode (`🔒 VIEW ONLY`):** Anyone with the link can view real-time balances, optimal settlements, and transaction history without logging in.
-- **Firebase Authentication (Email/Password):**
+- **Firebase Authentication (Username/Password):**
   - Clicking **Login** (or attempting an edit/payment action) opens the login modal.
   - Authorized admin accounts are managed securely in **Firebase Console → Authentication → Users** (no credentials stored in source code).
   - Realtime Database security rules allow public read (`.read: true`) and authenticated-only writes (`.write: "auth != null"`).
