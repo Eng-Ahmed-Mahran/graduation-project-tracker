@@ -49,14 +49,15 @@ Log either shared hardware expenditures or direct peer debt reimbursements:
 ---
 
 ### 5. Admin Authentication & View-Only Protection
-Prevents accidental edits when sharing the website with teammates or supervisors:
-- **Default View-Only Mode (`🔒 VIEW ONLY`):** Anyone with the link can explore all real-time financial stats, member balances, optimal settlement recommendations, and the complete transaction history without risk of accidental edits or deletions.
-- **Interactive Login Rectangle Modal:**
-  - Clicking the **Admin Login** button at the top opens the glassmorphic login rectangle popup.
-  - Attempting to log a purchase, submit a payment, click `⚡ Pay`, change the budget ceiling, rename teammates, delete transactions, or reset data automatically prompts the login modal.
-  - Once authenticated, previous pending actions immediately resume!
-- **Admin Credentials:** Configurable inside `script.js` under `ADMIN_CREDENTIALS`.
-- **Session-Based Security:** Authenticated state persists for the session (`sessionStorage`), meaning teammates visiting on their own devices will always default safely to view-only mode unless they explicitly log in.
+Protects the shared ledger on both the UI and Firebase server side:
+- **Default View-Only Mode (`🔒 VIEW ONLY`):** Anyone with the link can view real-time balances, optimal settlements, and transaction history without logging in.
+- **Firebase Authentication (Email/Password):**
+  - Clicking **Login** (or attempting an edit/payment action) opens the login modal.
+  - Authorized admin accounts are managed securely in **Firebase Console → Authentication → Users** (no credentials stored in source code).
+  - Realtime Database security rules allow public read (`.read: true`) and authenticated-only writes (`.write: "auth != null"`).
+- **Safe Cloud Sync & Backup Recovery:**
+  - Displays live sync state (`LIVE SYNC`, `SYNCING`, `UNSYNCED`, `SYNC ERROR`) and surfaces toast errors if a cloud write fails instead of failing silently.
+  - Protects unsynced local edits from being overwritten by older cloud snapshots and includes Admin-only **Export / Import JSON** backups.
 
 ---
 

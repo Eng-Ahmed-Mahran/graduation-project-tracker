@@ -691,42 +691,53 @@ function showToast(message, type = 'info') {
 
   container.appendChild(toast);
 
+  const duration = type === 'error' ? 5500 : type === 'warning' ? 4500 : 3200;
   setTimeout(() => {
     toast.style.opacity = '0';
     toast.style.transform = 'translateX(40px)';
     toast.style.transition = 'all 0.3s ease';
     setTimeout(() => toast.remove(), 300);
-  }, 3200);
+  }, duration);
 }
 
 /* ============================================================================
-   5b. ADMIN AUTHENTICATION & ACCESS CONTROL (Credentials: admin / 123)
+   5b. ADMIN AUTHENTICATION & ACCESS CONTROL (Firebase Authentication)
    ============================================================================ */
 
-const ADMIN_CREDENTIALS = {
-  username: 'admin',
-  password: '123'
-};
-
+let firebaseAuth = null;
+let currentFirebaseUser = null;
 let pendingAdminAction = null;
 
 /**
- * Checks whether user currently possesses authenticated admin session
+ * Checks whether user currently possesses an authenticated Firebase session
  */
 function isAdmin() {
-  return sessionStorage.getItem('nexus_is_admin') === 'true';
+  return Boolean(currentFirebaseUser);
 }
 
 /**
- * Sets or clears admin authentication in session storage
+ * Maps Firebase Auth error codes to clean user-facing messages
  */
-function setAdminAuth(status) {
-  if (status) {
-    sessionStorage.setItem('nexus_is_admin', 'true');
-  } else {
-    sessionStorage.removeItem('nexus_is_admin');
+function getAuthErrorMessage(err) {
+  const code = err && err.code ? err.code : '';
+  switch (code) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Incorrect email or password. Please try again.';
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address.';
+    case 'auth/user-disabled':
+      return 'This account has been disabled.';
+    case 'auth/too-many-requests':
+      return 'Too many failed attempts. Please wait a moment and try again.';
+    case 'auth/network-request-failed':
+      return 'Network error. Check your connection and try again.';
+    case 'auth/operation-not-allowed':
+      return 'Email/Password sign-in is not enabled in Firebase Authentication yet.';
+    default:
+      return 'Sign-in failed. Please try again.';
   }
-  updateAuthUI();
 }
 
 /**
@@ -756,6 +767,9 @@ function updateAuthUI() {
     if (authStatusBadge) {
       authStatusBadge.className = 'badge badge-emerald';
       authStatusBadge.textContent = '🔓 ADMIN MODE';
+      authStatusBadge.title = currentFirebaseUser && currentFirebaseUser.email
+        ? `Signed in as ${currentFirebaseUser.email}`
+        : 'Admin Mode';
     }
   } else {
     if (authBtn) {
@@ -772,6 +786,7 @@ function updateAuthUI() {
     if (authStatusBadge) {
       authStatusBadge.className = 'badge badge-rose';
       authStatusBadge.textContent = '🔒 VIEW ONLY';
+      authStatusBadge.title = 'Read-only mode';
     }
   }
 }
@@ -782,17 +797,17 @@ function updateAuthUI() {
 function openLoginModal() {
   const modal = document.getElementById('loginModal');
   const errorAlert = document.getElementById('loginErrorAlert');
-  const userInp = document.getElementById('loginUsername');
+  const emailInp = document.getElementById('loginEmail');
   const passInp = document.getElementById('loginPassword');
 
   if (errorAlert) errorAlert.style.display = 'none';
-  if (userInp) userInp.value = '';
+  if (emailInp) emailInp.value = '';
   if (passInp) passInp.value = '';
 
   if (modal) {
     modal.classList.add('open');
     setTimeout(() => {
-      if (userInp) userInp.focus();
+      if (emailInp) emailInp.focus();
     }, 150);
   }
 }
@@ -865,11 +880,40 @@ function attachEventListeners() {
     authBtn.addEventListener('click', () => {
       if (isAdmin()) {
         if (confirm('Log out from Admin Mode? The app will return to view-only mode for safety.')) {
-          setAdminAuth(false);
-          showToast('Logged out. Switched to View-Only mode.', 'info');
+          if (firebaseAuth) {
+            firebaseAuth.signOut().then(() => {
+              showToast('Logged out. Switched to View-Only mode.', 'info');
+            }).catch((err) => {
+              showToast(`Logout error: ${err.message}`, 'error');
+            });
+          } else {
+            currentFirebaseUser = null;
+            updateAuthUI();
+            showToast('Logged out. Switched to View-Only mode.', 'info');
+          }
         }
       } else {
         openLoginModal();
+      }
+    });
+  }
+
+  // Click cloud sync badge to retry failed/unsynced cloud save
+  const cloudSyncBadge = document.getElementById('cloudSyncBadge');
+  if (cloudSyncBadge) {
+    cloudSyncBadge.addEventListener('click', () => {
+      if (cloudSyncState === 'unsynced' || cloudSyncState === 'error') {
+        if (!isAdmin()) {
+          requireAdmin(() => {
+            if (confirm('Push your local ledger changes to Firebase now?')) {
+              syncStateToFirebase();
+            }
+          });
+          return;
+        }
+        if (confirm('Retry pushing your local ledger to Firebase now?\n\nOK = Push local data to cloud\nCancel = Keep local copy only')) {
+          syncStateToFirebase();
+        }
       }
     });
   }
@@ -890,21 +934,37 @@ function attachEventListeners() {
     });
   }
 
-  // 0d. Login Form Submission Handler (Validates username: admin, password: 123)
+  // 0d. Login Form Submission Handler (Firebase Email/Password Auth)
   const loginForm = document.getElementById('loginForm');
   const loginErrorAlert = document.getElementById('loginErrorAlert');
   const loginErrorMsg = document.getElementById('loginErrorMsg');
+  const loginSubmitBtn = document.getElementById('loginSubmitBtn');
 
   if (loginForm) {
-    loginForm.addEventListener('submit', (e) => {
+    loginForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const u = (document.getElementById('loginUsername').value || '').trim();
-      const p = (document.getElementById('loginPassword').value || '').trim();
+      const email = (document.getElementById('loginEmail').value || '').trim();
+      const password = (document.getElementById('loginPassword').value || '');
 
-      if (u === ADMIN_CREDENTIALS.username && p === ADMIN_CREDENTIALS.password) {
-        setAdminAuth(true);
+      if (!firebaseAuth) {
+        if (loginErrorAlert) loginErrorAlert.style.display = 'flex';
+        if (loginErrorMsg) loginErrorMsg.textContent = 'Authentication service is unavailable. Check your connection and reload.';
+        return;
+      }
+
+      const originalBtnHtml = loginSubmitBtn ? loginSubmitBtn.innerHTML : '';
+      if (loginSubmitBtn) {
+        loginSubmitBtn.disabled = true;
+        loginSubmitBtn.textContent = 'Logging in...';
+      }
+      if (loginErrorAlert) loginErrorAlert.style.display = 'none';
+
+      try {
+        const cred = await firebaseAuth.signInWithEmailAndPassword(email, password);
+        currentFirebaseUser = cred.user;
+        updateAuthUI();
         closeLoginModal();
-        showToast('🔓 Welcome Admin! Editing and payment permissions unlocked.', 'success');
+        showToast('🔓 Logged in! Editing and cloud sync unlocked.', 'success');
 
         // Resume pending action if user clicked something while in view-only mode
         if (typeof pendingAdminAction === 'function') {
@@ -913,18 +973,25 @@ function attachEventListeners() {
           setTimeout(() => {
             action();
           }, 120);
+        } else if (hasPendingSync()) {
+          setTimeout(() => {
+            if (confirm('Unsynced local changes were detected on this device.\n\nPush local data to Firebase now? (Cancel keeps local data safe without overwriting.)')) {
+              syncStateToFirebase();
+            }
+          }, 250);
         }
-      } else {
-        if (loginErrorAlert) {
-          loginErrorAlert.style.display = 'flex';
-        }
-        if (loginErrorMsg) {
-          loginErrorMsg.textContent = 'Incorrect username or password. Please try again.';
-        }
+      } catch (err) {
+        if (loginErrorAlert) loginErrorAlert.style.display = 'flex';
+        if (loginErrorMsg) loginErrorMsg.textContent = getAuthErrorMessage(err);
         const passInput = document.getElementById('loginPassword');
         if (passInput) {
           passInput.value = '';
           passInput.focus();
+        }
+      } finally {
+        if (loginSubmitBtn) {
+          loginSubmitBtn.disabled = false;
+          loginSubmitBtn.innerHTML = originalBtnHtml;
         }
       }
     });
@@ -1403,10 +1470,107 @@ function attachEventListeners() {
       showToast('Financial ledger JSON backup downloaded.', 'success');
     });
   }
+
+  // 11. Import JSON Backup Button (Admin Guarded)
+  const importBtn = document.getElementById('importDataBtn');
+  const importInput = document.getElementById('importJsonInput');
+  if (importBtn && importInput) {
+    importBtn.addEventListener('click', () => {
+      requireAdmin(() => {
+        importInput.value = '';
+        importInput.click();
+      });
+    });
+
+    importInput.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(String(reader.result));
+          // Support both browser export schema and Firebase root { ledger: {...} } export schema
+          const payload = parsed && parsed.ledger && typeof parsed.ledger === 'object'
+            ? parsed.ledger
+            : parsed;
+
+          if (!payload || !Array.isArray(payload.members) || payload.members.length !== 6) {
+            showToast('Invalid backup file: expected 6 team members.', 'error');
+            return;
+          }
+          if (!Array.isArray(payload.expenses)) {
+            showToast('Invalid backup file: missing expenses list.', 'error');
+            return;
+          }
+
+          const sanitizedExpenses = payload.expenses.map((tx, idx) => {
+            const amount = Math.round(Number(tx.amount));
+            if (!tx || typeof tx !== 'object' || isNaN(amount) || amount <= 0) {
+              throw new Error(`Invalid transaction at index ${idx}`);
+            }
+            if (tx.type === 'transfer') {
+              return {
+                id: tx.id || `tr_imp_${Date.now()}_${idx}`,
+                type: 'transfer',
+                fromId: String(tx.fromId || ''),
+                toId: String(tx.toId || ''),
+                amount,
+                note: String(tx.note || 'Direct peer reimbursement'),
+                date: String(tx.date || new Date().toISOString().split('T')[0])
+              };
+            }
+            return {
+              id: tx.id || `tx_imp_${Date.now()}_${idx}`,
+              type: 'expense',
+              payerId: String(tx.payerId || ''),
+              description: String(tx.description || 'Imported expense'),
+              amount,
+              date: String(tx.date || new Date().toISOString().split('T')[0])
+            };
+          });
+
+          const totalImportCost = sanitizedExpenses
+            .filter(t => t.type !== 'transfer')
+            .reduce((sum, t) => sum + t.amount, 0);
+
+          const targetBudget = Math.round(Number(payload.budgetTarget || appState.budgetTarget));
+          const confirmMsg =
+            `Import backup "${file.name}"?\n\n` +
+            `• Transactions: ${sanitizedExpenses.length}\n` +
+            `• Total Project Cost: ${formatEGP(totalImportCost)} EGP\n` +
+            `• Budget Target: ${formatEGP(targetBudget)} EGP\n\n` +
+            `This will replace the current ledger and sync to Firebase.`;
+
+          if (!confirm(confirmMsg)) return;
+
+          appState.projectName = String(payload.projectName || appState.projectName);
+          appState.budgetTarget = targetBudget > 0 ? targetBudget : appState.budgetTarget;
+          appState.members = payload.members.map(m => ({
+            id: String(m.id),
+            name: String(m.name),
+            role: String(m.role || ''),
+            color: String(m.color || '#38bdf8')
+          }));
+          appState.expenses = sanitizedExpenses;
+
+          appState.save();
+          renderAll();
+          showToast(`Imported ${sanitizedExpenses.length} transactions and started cloud sync.`, 'success');
+        } catch (err) {
+          showToast(`Failed to import JSON: ${err.message}`, 'error');
+        }
+      };
+      reader.onerror = () => {
+        showToast('Could not read the selected file.', 'error');
+      };
+      reader.readAsText(file);
+    });
+  }
 }
 
 /* ============================================================================
-   6. FIREBASE CLOUD DATABASE (REAL-TIME LIVE MULTI-DEVICE SYNC)
+   6. FIREBASE CLOUD DATABASE (AUTH-PROTECTED REAL-TIME SYNC)
    ============================================================================ */
 
 const FIREBASE_CONFIG = {
@@ -1419,29 +1583,66 @@ const FIREBASE_CONFIG = {
   appId: "1:904808406382:web:2e477045b754343986b57f"
 };
 
+const PENDING_SYNC_KEY = 'nexus_pending_sync';
+
 let firebaseDb = null;
 let isCloudSyncing = false;
+let isWriteInFlight = false;
+let cloudSyncState = 'local'; // 'live' | 'syncing' | 'unsynced' | 'error' | 'local'
+let unsyncedWarningShown = false;
 
-function updateCloudSyncBadge(isLive) {
+function hasPendingSync() {
+  try {
+    return localStorage.getItem(PENDING_SYNC_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function setPendingSync(flag) {
+  try {
+    if (flag) localStorage.setItem(PENDING_SYNC_KEY, 'true');
+    else localStorage.removeItem(PENDING_SYNC_KEY);
+  } catch (e) {
+    console.warn('[Firebase] Could not persist sync flag:', e);
+  }
+}
+
+function updateCloudSyncBadge(state, detail) {
   const badge = document.getElementById('cloudSyncBadge');
   if (!badge) return;
-  if (isLive) {
-    badge.style.display = 'inline-flex';
+
+  cloudSyncState = state;
+  badge.style.display = 'inline-flex';
+  badge.classList.remove('is-clickable');
+
+  if (state === 'live') {
     badge.className = 'badge badge-emerald';
     badge.innerHTML = '⚡ LIVE SYNC';
     badge.title = 'Connected to Firebase Realtime Database. All devices in sync.';
+  } else if (state === 'syncing') {
+    badge.className = 'badge badge-accent';
+    badge.innerHTML = '↻ SYNCING';
+    badge.title = 'Saving changes to Firebase Realtime Database...';
+  } else if (state === 'unsynced') {
+    badge.className = 'badge badge-amber is-clickable';
+    badge.innerHTML = '⚠ UNSYNCED';
+    badge.title = detail || 'Unsynced local changes exist. Click to push to Firebase.';
+  } else if (state === 'error') {
+    badge.className = 'badge badge-rose is-clickable';
+    badge.innerHTML = '⚠ SYNC ERROR';
+    badge.title = detail || 'Cloud sync failed. Click to retry when signed in.';
   } else {
-    badge.style.display = 'inline-flex';
     badge.className = 'badge badge-secondary';
     badge.innerHTML = '📁 LOCAL';
-    badge.title = 'Working in local storage mode.';
+    badge.title = detail || 'Working in local storage mode.';
   }
 }
 
 function initFirebaseApp() {
   if (typeof firebase === 'undefined') {
     console.warn('[Firebase] SDK scripts not loaded, running in local-only mode.');
-    updateCloudSyncBadge(false);
+    updateCloudSyncBadge('local', 'Firebase SDK failed to load.');
     return;
   }
 
@@ -1449,22 +1650,44 @@ function initFirebaseApp() {
     if (!firebase.apps || !firebase.apps.length) {
       firebase.initializeApp(FIREBASE_CONFIG);
     }
-    firebaseDb = firebase.database();
-    console.log('[Firebase] Connected to project:', FIREBASE_CONFIG.projectId);
 
-    // Listen for real-time changes from the cloud
+    if (typeof firebase.auth === 'function') {
+      firebaseAuth = firebase.auth();
+      firebaseAuth.onAuthStateChanged((user) => {
+        currentFirebaseUser = user || null;
+        updateAuthUI();
+      });
+    } else {
+      console.warn('[Firebase] Auth SDK not loaded.');
+    }
+
+    firebaseDb = firebase.database();
+
+    // Listen for real-time changes from the cloud (public read)
     const ledgerRef = firebaseDb.ref('ledger');
     ledgerRef.on('value', (snapshot) => {
+      // Ignore latency-compensated local echoes while our own write is in flight
+      if (isWriteInFlight) return;
+
+      // Never silently overwrite unsynced local changes with an older cloud snapshot
+      if (hasPendingSync()) {
+        updateCloudSyncBadge('unsynced', 'Unsynced local edits detected. Click to push to Firebase.');
+        if (!unsyncedWarningShown) {
+          unsyncedWarningShown = true;
+          showToast('⚠ Unsynced local edits detected — kept your local copy safe instead of overwriting from cloud.', 'warning');
+        }
+        return;
+      }
+
       const data = snapshot.val();
-      if (data && data.members && data.members.length > 0) {
+      if (data && Array.isArray(data.members) && data.members.length > 0) {
         isCloudSyncing = true;
         if (data.projectName) appState.projectName = data.projectName;
         if (typeof data.budgetTarget === 'number') appState.budgetTarget = data.budgetTarget;
-        if (Array.isArray(data.members)) appState.members = data.members;
-        if (Array.isArray(data.expenses)) appState.expenses = data.expenses;
-        else appState.expenses = [];
+        appState.members = data.members;
+        appState.expenses = Array.isArray(data.expenses) ? data.expenses : [];
 
-        // Save local backup copy
+        // Keep local cache up to date
         try {
           localStorage.setItem('nexus_project_name', appState.projectName);
           localStorage.setItem('nexus_budget_target', appState.budgetTarget.toString());
@@ -1476,26 +1699,39 @@ function initFirebaseApp() {
 
         renderAll();
         isCloudSyncing = false;
-        updateCloudSyncBadge(true);
+        updateCloudSyncBadge('live');
       } else if (data === null) {
-        // Cloud database is empty: seed current state to cloud
-        console.log('[Firebase] Cloud ledger empty, uploading initial state...');
-        syncStateToFirebase();
-        updateCloudSyncBadge(true);
+        // Cloud database is empty — never auto-seed mock data from a visitor session
+        updateCloudSyncBadge('live');
       }
     }, (error) => {
-      console.warn('[Firebase] Realtime Database read notice:', error.message);
-      updateCloudSyncBadge(false);
+      const reason = error && (error.code || error.message) ? (error.code || error.message) : 'Permission denied';
+      console.error('[Firebase] Realtime Database read error:', error);
+      updateCloudSyncBadge('error', `Cloud read failed: ${reason}`);
+      showToast(`⚠ Cloud sync read error (${reason}). Showing local copy.`, 'error');
     });
 
   } catch (err) {
-    console.warn('[Firebase] Initialization notice:', err.message);
-    updateCloudSyncBadge(false);
+    console.error('[Firebase] Initialization error:', err);
+    updateCloudSyncBadge('error', err.message || 'Firebase initialization failed.');
+    showToast(`⚠ Cloud sync error: ${err.message}`, 'error');
   }
 }
 
 function syncStateToFirebase() {
   if (!firebaseDb || isCloudSyncing) return;
+
+  if (!currentFirebaseUser) {
+    setPendingSync(true);
+    updateCloudSyncBadge('unsynced', 'Changes saved locally only — log in to sync to Firebase.');
+    showToast('⚠ Saved locally only — please log in to sync changes to the cloud.', 'warning');
+    return;
+  }
+
+  setPendingSync(true);
+  isWriteInFlight = true;
+  unsyncedWarningShown = false;
+  updateCloudSyncBadge('syncing');
 
   try {
     firebaseDb.ref('ledger').set({
@@ -1505,12 +1741,21 @@ function syncStateToFirebase() {
       expenses: appState.expenses,
       lastUpdated: new Date().toISOString()
     }).then(() => {
-      updateCloudSyncBadge(true);
-    }).catch(err => {
-      console.warn('[Firebase] Write error:', err.message);
+      isWriteInFlight = false;
+      setPendingSync(false);
+      updateCloudSyncBadge('live');
+    }).catch((err) => {
+      isWriteInFlight = false;
+      const reason = err && (err.code || err.message) ? (err.code || err.message) : 'Write rejected';
+      console.error('[Firebase] Write error:', err);
+      updateCloudSyncBadge('error', `Cloud write failed: ${reason}. Click to retry.`);
+      showToast(`⚠ Cloud save failed (${reason})! Kept locally — do NOT refresh until resolved.`, 'error');
     });
   } catch (e) {
-    console.warn('[Firebase] Sync notice:', e);
+    isWriteInFlight = false;
+    console.error('[Firebase] Sync error:', e);
+    updateCloudSyncBadge('error', `Cloud sync exception: ${e.message}. Click to retry.`);
+    showToast(`⚠ Cloud save failed (${e.message})! Kept locally.`, 'error');
   }
 }
 

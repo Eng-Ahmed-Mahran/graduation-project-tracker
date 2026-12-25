@@ -272,6 +272,22 @@ body {
   border: 1px solid rgba(139, 92, 246, 0.3);
 }
 
+.badge-amber {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.badge-secondary {
+  background: rgba(148, 163, 184, 0.15);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+}
+
+#cloudSyncBadge.is-clickable {
+  cursor: pointer;
+}
+
 .header-right {
   display: flex;
   align-items: center;
@@ -1566,6 +1582,10 @@ body.is-admin .admin-only {
   border-left: 4px solid var(--rose);
 }
 
+.toast.toast-warning {
+  border-left: 4px solid var(--amber);
+}
+
 @keyframes toastIn {
   from {
     opacity: 0;
@@ -1682,6 +1702,9 @@ body.is-admin .admin-only {
     grid-column: span 2;
     padding: 0.65rem 0.85rem;
     font-size: 0.82rem;
+  }
+  .header-right #resetDataBtn {
+    grid-column: span 2;
   }
   .header-right .btn {
     width: 100%;

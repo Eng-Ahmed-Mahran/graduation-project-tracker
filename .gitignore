@@ -1,0 +1,5 @@
+# Local financial ledger backups & exports (never commit personal data to public repo)
+backup_transactions_*.json
+graduation_project_budget_*.json
+gp-finance-tracker-default-rtdb-export.json
+firebase_ledger_ready_to_import.json

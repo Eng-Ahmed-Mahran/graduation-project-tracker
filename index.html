@@ -12,7 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
   
   <!-- Main Stylesheet -->
-  <link rel="stylesheet" href="styles.css?v=3.4">
+  <link rel="stylesheet" href="styles.css?v=4.0">
 </head>
 <body>
   <!-- Ambient Glassmorphic Background Glows (Contained to prevent mobile viewport stretching) -->
@@ -89,6 +89,17 @@
           </svg>
           Export
         </button>
+
+        <!-- Import JSON (Admin Only) -->
+        <button class="btn btn-secondary btn-sm admin-only" id="importDataBtn" title="Import Ledger Backup JSON">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="17 8 12 3 7 8"></polyline>
+            <line x1="12" y1="3" x2="12" y2="15"></line>
+          </svg>
+          Import
+        </button>
+        <input type="file" id="importJsonInput" accept=".json,application/json" style="display: none;">
 
         <!-- Reset All Data (Admin Only) -->
         <button class="btn btn-ghost btn-sm admin-only" id="resetDataBtn" title="Clear All Ledger Data">
@@ -448,12 +459,12 @@
             <line x1="12" y1="8" x2="12" y2="12"></line>
             <line x1="12" y1="16" x2="12.01" y2="16"></line>
           </svg>
-          <span id="loginErrorMsg">Invalid username or password. Please try again.</span>
+          <span id="loginErrorMsg">Incorrect email or password. Please try again.</span>
         </div>
 
         <div class="form-group">
-          <label for="loginUsername">Username <span class="required">*</span></label>
-          <input type="text" id="loginUsername" placeholder="Enter username" required autocomplete="username">
+          <label for="loginEmail">Email <span class="required">*</span></label>
+          <input type="email" id="loginEmail" placeholder="Enter email" required autocomplete="email">
         </div>
 
         <div class="form-group">
@@ -613,12 +624,13 @@
   <!-- Toast Notification Popups -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
-  <!-- Google Firebase Realtime Database SDKs -->
+  <!-- Google Firebase SDKs (App, Authentication & Realtime Database) -->
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-database-compat.js"></script>
 
   <!-- Main JavaScript Logic -->
-  <script src="script.js?v=3.5"></script>
+  <script src="script.js?v=4.0"></script>
 </body>
 </html>
 
